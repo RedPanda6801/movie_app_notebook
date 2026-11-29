@@ -370,13 +370,14 @@ function createMatchService(repos, accounts) {
       if (byParticipant.size !== players.length) {
         throw new UserError('대전 참가자만 기록할 수 있습니다.');
       }
-      // 챔피언: 필수. 피어리스 - 이 대전의 이전 판에서 누구든 사용한 챔피언은 다시 쓸 수 없고,
+      // 챔피언: 비어 있으면 미입력(null)으로 저장하고 검사하지 않는다. 피어리스 - 이 대전의 이전 판에서 누구든 사용한 챔피언은 다시 쓸 수 없고,
       //         한 판 안에서도 같은 챔피언을 두 명이 할 수 없다.
       const used = new Map(usedChampions.map((u) => [u.key, u]));
       const seen = new Map();
       for (const p of players) {
-        const champion = normalizeChampion(byParticipant.get(p.id).champion);
-        if (!champion) throw new UserError('참가자 10명의 챔피언을 모두 입력해 주세요.');
+        const champion = normalizeChampion(byParticipant.get(p.id).champion) || null;
+        byParticipant.get(p.id).champion = champion;
+        if (!champion) continue;
         const key = championKey(champion);
         if (used.has(key)) {
           const u = used.get(key);

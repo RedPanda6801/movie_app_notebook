@@ -25,10 +25,16 @@ test('챔피언 + K/D/A/CS 읽기 (구분자 / 공백 쉼표, 띄어쓰기 있�
 
 test('잘못된 입력은 줄 번호와 함께 안내', () => {
   const err = (re) => (e) => e instanceof UserError && re.test(e.message);
-  assert.throws(() => parseStatLines(buildStatTemplate(members), members, '1팀'), err(/1번의 챔피언을 입력/));
   assert.throws(() => parseStatLines('1. a : 제라스 1/2/3', members, '1팀'), err(/읽을 수 없습니다/));
-  assert.throws(() => parseStatLines('1. a : 제라스 1/2/3/4', members, '1팀'), err(/2번의 K\/D\/A\/CS가 입력되지 않았/));
   assert.throws(() => parseStatLines('1. a : 제라스 1/2/3/4\n1. b : 룰루 1/1/1/1', members, '1팀'), err(/두 번/));
   assert.throws(() => parseStatLines('3. a : 제라스 1/2/3/4', members, '1팀'), err(/3번 참가자가 없습니다/));
   assert.throws(() => parseStatLines('1. a : 제라스 100/2/3/4\n2. b : 룰루 1/1/1/1', members, '1팀'), err(/너무 큽니다/));
+});
+
+test('더미 입력: 양식 그대로(챔피언 0/0/0/0) · 빈 챔피언 · 빠진 줄도 예외 없이 읽는다', () => {
+  const dummy = parseStatLines(buildStatTemplate(members), members, '1팀');
+  assert.deepEqual(dummy.map(({ member, ...st }) => st), members.map(() => ({ champion: null, kills: 0, deaths: 0, assists: 0, cs: 0 })));
+  const partial = parseStatLines('1. a : 0/0/0/0', members, '1팀');
+  assert.equal(partial[0].champion, null);
+  assert.deepEqual(partial[1], { member: members[1], champion: null, kills: 0, deaths: 0, assists: 0, cs: 0 });
 });

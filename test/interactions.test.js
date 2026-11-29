@@ -289,7 +289,7 @@ test('버튼 흐름: 패널 → 계정 등록 → 대전 등록 → 참가 → �
   let champSeq = 0;
   const fillIn = (template, k) => template.replace(/챔피언 0\/0\/0\/0/g, () => `챔피언${(champSeq += 1)} ${k}/1/2/150`);
 
-  // 숫자를 덜 채우면 본인에게 안내 + 입력한 내용을 돌려준다
+  // 형식을 알아볼 수 없는 줄이면 본인에게 안내 + 입력한 내용을 돌려준다 (챔피언 미입력 · 빠진 줄은 더미로 저장됨)
   const attachment = { url: 'https://cdn.example/r.png', name: 'r.png', contentType: 'image/png', size: 3 };
   calls = await send({
     kind: 'modal',
@@ -297,12 +297,12 @@ test('버튼 흐름: 패널 → 계정 등록 → 대전 등록 → 참가 → �
     customId: recordCustomId,
     fields: {
       winnerSide: ['RED'],
-      statsRED: redTemplate.split('\n').slice(0, 4).join('\n'),
+      statsRED: `${redTemplate.split('\n').slice(0, 4).join('\n')}\n5. 숫자 없는 줄`,
       statsBLUE: blueTemplate,
       screenshot: attachment,
     },
   });
-  assert.match(textOf(calls.at(-1).payload), /1팀 1번의 챔피언을 입력해 주세요|1팀 5번의 K\/D\/A\/CS가 입력되지 않았습니다/);
+  assert.match(textOf(calls.at(-1).payload), /1팀 입력을 읽을 수 없습니다: `5\. 숫자 없는 줄`/);
   assert.match(textOf(calls.at(-1).payload), /붙여넣고 고쳐 주세요/);
 
   calls = await send({

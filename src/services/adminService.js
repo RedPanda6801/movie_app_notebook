@@ -148,8 +148,8 @@ function createAdminService(repos, accounts) {
         if (values.some((v) => !Number.isInteger(v) || v < 0)) {
           throw new UserError('킬/데스/어시/CS는 0 이상의 숫자로 입력해 주세요.');
         }
-        st.champion = normalizeChampion(st.champion);
-        if (!st.champion) throw new UserError('참가자 10명의 챔피언을 모두 입력해 주세요.');
+        st.champion = normalizeChampion(st.champion) || null;
+        if (!st.champion) continue; // 미입력(더미)은 피어리스 · 중복 검사 제외
         const key = championKey(st.champion);
         if (used.has(key)) {
           throw new UserError(`피어리스: ${st.champion}은(는) 이 대전의 ${used.get(key).gameNo}판에서 이미 사용한 챔피언입니다.`);

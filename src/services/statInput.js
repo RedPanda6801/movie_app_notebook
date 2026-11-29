@@ -66,11 +66,10 @@ function parseStatLines(text, members, teamLabel) {
       throw new UserError(`${teamLabel}에는 ${no}번 참가자가 없습니다. 1~${members.length}번만 입력해 주세요.`);
     }
     if (byNo.has(no)) throw new UserError(`${teamLabel} ${no}번이 두 번 입력되었습니다.`);
-    const champion = normalizeChampion(m[2]);
-    if (!champion || champion === CHAMPION_PLACEHOLDER) {
-      throw new UserError(`${teamLabel} ${no}번의 챔피언을 입력해 주세요. (\`챔피언\` 자리에 이름, 예: 제라스)`);
-    }
-    if (champion.length > MAX_CHAMPION_LENGTH || /^\d+$/.test(champion)) {
+    // 챔피언을 안 바꾼 양식(`챔피언`)이나 빈칸은 미입력(null)으로 그대로 저장한다. (더미 데이터 허용)
+    let champion = normalizeChampion(m[2]);
+    if (champion === CHAMPION_PLACEHOLDER) champion = '';
+    if (champion && champion.length > MAX_CHAMPION_LENGTH || /^\d+$/.test(champion)) {
       throw new UserError(`${teamLabel} ${no}번의 챔피언 이름(\`${champion.slice(0, 30)}\`)을 확인해 주세요.`);
     }
     const [kills, deaths, assists, cs] = [m[3], m[4], m[5], m[6]].map(Number);
@@ -79,13 +78,11 @@ function parseStatLines(text, members, teamLabel) {
         throw new UserError(`${teamLabel} ${no}번의 ${key === 'cs' ? 'CS' : key} 값(${value})이 너무 큽니다.`);
       }
     }
-    byNo.set(no, { champion, kills, deaths, assists, cs });
+    byNo.set(no, { champion: champion || null, kills, deaths, assists, cs });
   }
-  const missing = members.map((_, i) => i + 1).filter((no) => !byNo.has(no));
-  if (missing.length > 0) {
-    throw new UserError(`${teamLabel} ${missing.join(', ')}번의 K/D/A/CS가 입력되지 않았습니다.`);
-  }
-  return members.map((member, i) => ({ member, ...byNo.get(i + 1) }));
+  // 빠진 줄은 더미 값(챔피언 미입력, 0/0/0/0)으로 채운다.
+  const dummy = { champion: null, kills: 0, deaths: 0, assists: 0, cs: 0 };
+  return members.map((member, i) => ({ member, ...(byNo.get(i + 1) || dummy) }));
 }
 
 module.exports = { buildStatTemplate, parseStatLines, normalizeChampion, championKey, CHAMPION_PLACEHOLDER };

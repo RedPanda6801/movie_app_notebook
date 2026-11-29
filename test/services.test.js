@@ -424,15 +424,13 @@ test('대전 시작 후에도 팀 랜덤 셔플 가능, 판별 기록에는 그 
   assert.notDeepEqual(sidesOf(games[0]), sidesOf(games[1]), '판마다 그 판의 팀이 저장된다');
 });
 
-test('피어리스: 판별 챔피언 필수, 한 판 중복 불가, 대전 조회에 판 순서대로 표시', () => {
+test('피어리스: 한 판 중복 불가, 대전 조회에 판 순서대로 표시', () => {
   const ctx = setup();
   const { services, users, fill } = ctx;
   const match = fill(2);
   const base = startWithTeams(ctx);
   const { red, blue } = services.matches.checkCanRecord(base);
   const all = [...red, ...blue];
-  const without = statsFor(all).map((st, i) => (i === 3 ? { ...st, champion: '  ' } : st));
-  assert.throws(() => services.matches.recordGame({ ...base, gameNo: 1, winnerSide: 'RED', stats: without }), isUserError(/챔피언을 모두/));
   const dup = statsFor(all).map((st, i) => (i === 7 ? { ...st, champion: ' 챔프1 - ' + all[0].id } : st));
   const sameChamp = statsFor(all).map((st, i) => (i === 7 ? { ...st, champion: `챔프1-${all[0].id}` } : st));
   assert.ok(dup);
@@ -556,4 +554,18 @@ test('관리자 데이터적재: 종료된 대전만 가능 (모집 중 · 진�
   services.matches.cancel({ guildId: guild.id, discordUserId: ctx.users[0] });
   assert.throws(() => services.admin.getGameRoster(guild.id, canceled.id, 1), isUserError(/취소된 대전/));
   assert.deepEqual(services.admin.listLoadableMatches(guild.id).map((m) => m.id), [match.id]);
+});
+
+test('대전 기록: 챔피언 미입력 · 0/0/0/0 더미 데이터도 그대로 저장한다 (피어리스 · 중복 검사 제외)', () => {
+  const ctx = setup();
+  const { services, fill } = ctx;
+  const match = fill(2);
+  const base = startWithTeams(ctx);
+  const { red, blue } = services.matches.checkCanRecord(base);
+  const dummy = [...red, ...blue].map((p) => ({ participantId: p.id, champion: '', kills: 0, deaths: 0, assists: 0, cs: 0 }));
+  services.matches.recordGame({ ...base, gameNo: 1, winnerSide: 'RED', stats: dummy });
+  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: dummy });
+  const { games } = services.matches.getMatchView(match.id);
+  assert.equal(games.length, 2);
+  assert.ok(games.every((g) => g.players.length === 10 && g.players.every((p) => p.champion == null && p.kills === 0)));
 });
