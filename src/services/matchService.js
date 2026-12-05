@@ -83,10 +83,32 @@ function createMatchService(repos, accounts) {
     }
   }
 
-  function getTeams(matchId) {
+  /** 참가 · 팀 등록 · 셔플이 바꾸는 판: 모집 중이면 1판, 진행 중이면 다음 판(마지막 판이 시작됐으면 마지막 판) */
+  function workingGameNo(match) {
+    return Math.min((match.current_game_no || 0) + 1, match.game_count);
+  }
+
+  /** 판의 RED/BLUE 팀 { RED, BLUE }. gameNo를 생략하면 작업 중인 판. 없으면 만든다. */
+  function getTeams(matchId, gameNo = null) {
+    const no = gameNo ?? workingGameNo(matches.findById(matchId));
+    let list = teams.findByMatchAndGame(matchId, no);
+    if (list.length < SIDES.length) {
+      for (const side of SIDES) teams.insert(matchId, side, no);
+      list = teams.findByMatchAndGame(matchId, no);
+    }
     const bySide = {};
-    for (const t of teams.findByMatch(matchId)) bySide[t.side] = t;
+    for (const t of list) bySide[t.side] = t;
     return bySide;
+  }
+
+  /** 판 gameNo를 시작한다: 지금 팀(작업 중인 판의 행)을 그 판에 고정하고, 다음 판 팀(셔플 대상)을 복사해 둔다. */
+  function beginGame(match, gameNo) {
+    const rows = participants.findByMatchAndGameWithDetails(match.id, gameNo);
+    if (gameNo < match.game_count) {
+      const next = getTeams(match.id, gameNo + 1);
+      for (const p of rows) participants.copyToTeam(p.id, next[p.side].id);
+    }
+    matches.updateCurrentGame(match.id, gameNo);
   }
 
   /** 판별 기록 + 참가자 전적(팀 · K/D/A · CS · 승패) + 승리자 디스코드 ID 목록 */
@@ -159,8 +181,13 @@ function createMatchService(repos, accounts) {
     const list = participants.findByMatchWithDetails(matchId);
     const creator = list.find((p) => p.guild_member_id === match.created_by) || null;
     const games = getGames(matchId);
+    const current = match.current_game_no || 0;
+    const working = workingGameNo(match);
     return {
       match,
+      currentGameNo: current,
+      // 진행 중에 셔플/표시하는 팀이 다음 판 팀이면 그 판 번호 (아니면 null)
+      nextGameNo: match.status === MATCH_STATUS.IN_PROGRESS && working > current ? working : null,
       creatorDiscordUserId: creator?.discord_user_id ?? null,
       participants: list,
       red: list.filter((p) => p.side === 'RED'),
@@ -213,7 +240,10 @@ function createMatchService(repos, accounts) {
     const member = checkCanCreate({ guildId, discordUserId });
     requireAccountGameName(member);
     const matchId = matches.insert(guildId, channelId, member.id, count);
-    for (const side of SIDES) teams.insert(matchId, side);
+    // 판마다 RED/BLUE 팀 2개 (예: 4판 → game_no 1~4 × RED/BLUE = 8개)
+    for (let no = 1; no <= count; no += 1) {
+      for (const side of SIDES) teams.insert(matchId, side, no);
+    }
     const match = matches.findById(matchId);
     addParticipant(match, member, position);
     return match;
@@ -292,6 +322,23 @@ function createMatchService(repos, accounts) {
     }
     requireFullTeams(list);
     matches.updateStatus(match.id, MATCH_STATUS.IN_PROGRESS);
+    beginGame(match, 1); // 1판 시작: 지금 팀이 1판 팀으로 고정된다.
+    return getMatchView(match.id);
+  });
+
+  /**
+   * 판 시작: 다음 판을 시작한다. 지금 팀(셔플 결과)이 그 판의 팀으로 고정되고,
+   * 그 판의 [대전 기록]은 이 팀으로 저장된다. 이후 셔플은 그다음 판 팀을 바꾼다.
+   */
+  const startNextGame = transaction(({ guildId, discordUserId, matchId = null, isAdmin = false }) => {
+    const match = checkManager({ guildId, discordUserId, matchId, isAdmin });
+    requireInProgress(match);
+    const next = (match.current_game_no || 0) + 1;
+    if (next > match.game_count) {
+      throw new UserError(`등록한 ${match.game_count}판이 모두 시작되었습니다.`);
+    }
+    requireFullTeams(participants.findByMatchAndGameWithDetails(match.id, next));
+    beginGame(match, next);
     return getMatchView(match.id);
   });
 
@@ -307,7 +354,12 @@ function createMatchService(repos, accounts) {
     if (next > match.game_count) {
       throw new UserError(`등록한 ${match.game_count}판을 모두 기록했습니다. [대전 종료]를 눌러 주세요.`);
     }
-    const list = participants.findByMatchWithDetails(match.id);
+    const current = match.current_game_no || 0;
+    if (next > current) {
+      throw new UserError(`${next}판이 아직 시작되지 않았습니다. 관리 패널의 [${next}판 시작]을 먼저 눌러 주세요.`);
+    }
+    // 그 판을 시작할 때 고정된 팀으로 기록한다. (이후 셔플은 다음 판 팀만 바꾼다)
+    const list = participants.findByMatchAndGameWithDetails(match.id, next);
     const { red, blue } = requireFullTeams(list);
     return {
       match,
@@ -346,6 +398,10 @@ function createMatchService(repos, accounts) {
       screenshotPath = null,
     }) => {
       if (!SIDES.includes(winnerSide)) throw new UserError('승리팀을 골라 주세요.');
+      const active = requireActiveMatchById(guildId, matchId);
+      if (gameNo != null && records.findByMatch(active.id).some((r) => r.game_no === Number(gameNo))) {
+        throw new UserError(`${gameNo}판은 이미 기록되었습니다. 다시 [대전 기록]을 눌러 주세요.`);
+      }
       const { match, gameNo: expected, red, blue, signature: current, usedChampions } = checkCanRecord({
         guildId,
         discordUserId,
@@ -396,7 +452,7 @@ function createMatchService(repos, accounts) {
       const recordId = records.insert({
         matchId: match.id,
         gameNo: expected,
-        winnerTeamId: getTeams(match.id)[winnerSide].id,
+        winnerTeamId: getTeams(match.id, expected)[winnerSide].id,
         screenshotPath,
         recordedBy: recordedByMemberId(guildId, discordUserId),
       });
@@ -453,6 +509,7 @@ function createMatchService(repos, accounts) {
     setPosition,
     checkManager,
     start,
+    startNextGame,
     checkCanRecord,
     recordGame,
     finish,

@@ -9,6 +9,7 @@ function createMatchRepository(db) {
       'INSERT INTO match (guild_id, channel_id, created_by, game_count) VALUES (?, ?, ?, ?)',
     ),
     updateStatus: db.prepare('UPDATE match SET status = ? WHERE id = ?'),
+    updateCurrentGame: db.prepare('UPDATE match SET current_game_no = ? WHERE id = ?'),
     // 전적 조회용: 진행 중/종료된 대전 최신순 + 기록된 판 수
     findRecentWithRecordsByGuild: db.prepare(`
       SELECT m.*, (SELECT COUNT(*) FROM match_record r WHERE r.match_id = m.id) AS record_count
@@ -23,6 +24,8 @@ function createMatchRepository(db) {
 
   return {
     findById: (id) => stmts.findById.get(id) || null,
+    /** 판 시작: 마지막으로 시작한 판 번호 */
+    updateCurrentGame: (id, gameNo) => stmts.updateCurrentGame.run(gameNo, id),
     /** 모집 중이거나 진행 중인 대전 (서버당 최대 1개) */
     findActiveByGuild: (guildId) => stmts.findActiveByGuild.get(guildId) || null,
     insert: (guildId, channelId, createdBy, gameCount) =>

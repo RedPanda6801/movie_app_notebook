@@ -1,9 +1,15 @@
 /**
- * 봇이 쓰는 참가자 행: 팀 미정이거나 1판(기본) 팀에 속한 행.
- * 다른 판의 팀(team.game_no > 1)에 넣은 행은 직접 넣은 데이터로 보고, 참가 · 셔플 · 기록에서 건드리지 않는다.
+ * 참가자 행은 판별 팀마다 하나씩 있을 수 있다. (UNIQUE: match_id + guild_member_id + team_id)
+ * 봇이 참가 · 포지션 · 팀 등록 · 셔플에 쓰는 '기본 행'은 팀 미정이거나 **작업 중인 판**의 팀에 속한 행이다.
+ *   작업 중인 판 = MIN(current_game_no + 1, game_count)
+ *   - 모집 중(current_game_no = 0): 1판
+ *   - 진행 중: 다음 판 (셔플은 다음 판 팀을 바꾼다). 마지막 판이 시작되었으면 마지막 판.
+ * 이미 시작한 판의 팀 행은 [판 시작] 때 고정되어, [대전 기록]이 그 행으로 기록한다.
  */
 const BASE_ROW = (alias) =>
-  `(${alias}.team_id IS NULL OR ${alias}.team_id IN (SELECT id FROM team WHERE game_no = 1))`;
+  `(${alias}.team_id IS NULL OR ${alias}.team_id IN (
+     SELECT t.id FROM team t JOIN match m ON m.id = t.match_id
+      WHERE t.match_id = ${alias}.match_id AND t.game_no = MIN(m.current_game_no + 1, m.game_count)))`;
 
 /** match_participant 테이블 쿼리 */
 function createMatchParticipantRepository(db) {
@@ -16,6 +22,19 @@ function createMatchParticipantRepository(db) {
         LEFT JOIN team t ON t.id = mp.team_id
        WHERE mp.match_id = ? AND ${BASE_ROW('mp')}
        ORDER BY mp.joined_at, mp.id`),
+    findByMatchAndGameWithDetails: db.prepare(`
+      SELECT mp.*, t.side, a.discord_user_id, gm.display_name
+        FROM match_participant mp
+        JOIN team t ON t.id = mp.team_id
+        JOIN guild_member gm ON gm.id = mp.guild_member_id
+        JOIN account a ON a.id = gm.account_id
+       WHERE mp.match_id = ? AND t.game_no = ?
+       ORDER BY mp.joined_at, mp.id`),
+    copyToTeam: db.prepare(`
+      INSERT OR IGNORE INTO match_participant
+            (match_id, guild_member_id, team_id, position, is_team_locked, joined_at, game_name)
+      SELECT match_id, guild_member_id, ?, position, is_team_locked, joined_at, game_name
+        FROM match_participant WHERE id = ?`),
     countByMatch: db.prepare(`SELECT COUNT(*) AS n FROM match_participant mp WHERE mp.match_id = ? AND ${BASE_ROW('mp')}`),
     countLockedByTeam: db.prepare(
       'SELECT COUNT(*) AS n FROM match_participant WHERE team_id = ? AND is_team_locked = 1',
@@ -48,6 +67,10 @@ function createMatchParticipantRepository(db) {
   return {
     /** 참가자 + 팀(side) + 디스코드 사용자 ID + 표시 이름 */
     findByMatchWithDetails: (matchId) => stmts.findByMatchWithDetails.all(matchId),
+    /** 특정 판의 팀에 속한 참가자 행 (그 판의 팀 구성) */
+    findByMatchAndGameWithDetails: (matchId, gameNo) => stmts.findByMatchAndGameWithDetails.all(matchId, gameNo),
+    /** 참가자 행을 다른 판의 팀으로 복사한다. (이미 있으면 그대로) */
+    copyToTeam: (id, teamId) => stmts.copyToTeam.run(teamId, id),
     countByMatch: (matchId) => stmts.countByMatch.get(matchId).n,
     countLockedByTeam: (teamId) => stmts.countLockedByTeam.get(teamId).n,
     findByMatchAndMember: (matchId, guildMemberId) =>

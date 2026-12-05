@@ -249,7 +249,15 @@ function matchSummaryFields(view) {
   if (match.status !== MATCH_STATUS.RECRUITING) {
     fields.push({ name: '기록된 판', value: `${games.length}/${match.game_count}판`, inline: true });
   }
-  fields.push({ name: `참가자 (${participants.length}/${MATCH_SIZE})`, value: '팀별로 표시합니다. (📌 = 팀 직접 선택)' });
+  if (match.status === MATCH_STATUS.IN_PROGRESS) {
+    fields.push({ name: '진행 중인 판', value: `${view.currentGameNo || 0}판`, inline: true });
+  }
+  fields.push({
+    name: `참가자 (${participants.length}/${MATCH_SIZE})`,
+    value: view.nextGameNo
+      ? `다음 판(${view.nextGameNo}판) 팀을 표시합니다. (📌 = 팀 직접 선택)`
+      : '팀별로 표시합니다. (📌 = 팀 직접 선택)',
+  });
   fields.push(...teamFields(view));
   const used = usedChampionsField(view);
   if (used) fields.push(used);
@@ -375,6 +383,11 @@ function controlPanel(view, notice = null, embeds = []) {
     `🛠️ **대전 #${match.id} 관리** · ${MATCH_STATUS_LABELS[match.status]}`,
     `참가자 ${participants.length}/${MATCH_SIZE}명 · 기록 ${games.length}/${match.game_count}판`,
   ];
+  const current = view.currentGameNo || 0;
+  if (inProgress) {
+    lines.push(`▶️ 진행 중인 판: **${current}판** (판 시작 때 팀이 고정되어 그 팀으로 기록됩니다)`);
+    if (view.nextGameNo) lines.push(`🎲 팀 랜덤 셔플은 다음 판(${view.nextGameNo}판) 팀을 바꿉니다.`);
+  }
   if (recruiting && participants.length < MATCH_SIZE) {
     lines.push(`팀 랜덤 셔플은 2명 이상이면 할 수 있고, 대전 시작은 ${MATCH_SIZE}명이 모두 모여야 합니다.`);
   }
@@ -383,7 +396,7 @@ function controlPanel(view, notice = null, embeds = []) {
   const row = new ActionRowBuilder().addComponents(
     // 팀 랜덤 셔플은 대전 시작 후(진행 중)에도 판 사이에 다시 할 수 있다.
     button(buildId(ACTIONS.SHUFFLE, match.id), '팀 랜덤 셔플', ButtonStyle.Secondary, '🎲').setDisabled(
-      !(recruiting || inProgress) || participants.length < 2,
+      !(recruiting || (inProgress && view.nextGameNo)) || participants.length < 2,
     ),
     button(buildId(ACTIONS.START, match.id), '대전 시작', ButtonStyle.Success, '▶️').setDisabled(!recruiting),
     button(buildId(ACTIONS.RECORD, match.id), '대전 기록', ButtonStyle.Primary, '📸').setDisabled(
@@ -392,8 +405,18 @@ function controlPanel(view, notice = null, embeds = []) {
     button(buildId(ACTIONS.FINISH, match.id), '대전 종료', ButtonStyle.Danger, '🏁').setDisabled(!inProgress),
     button(buildId(ACTIONS.CANCEL, match.id), '대전 취소', ButtonStyle.Secondary, '🛑').setDisabled(!recruiting && !inProgress),
   );
+  // 판 시작: 진행 중에 다음 판을 시작한다. (지금 팀이 그 판의 팀으로 고정)
+  const nextStart = current + 1;
+  const row2 = new ActionRowBuilder().addComponents(
+    button(
+      buildId(ACTIONS.START_GAME, match.id),
+      nextStart <= match.game_count ? `${nextStart}판 시작` : '판 시작',
+      ButtonStyle.Success,
+      '⏭️',
+    ).setDisabled(!inProgress || nextStart > match.game_count),
+  );
   const isActive = recruiting || inProgress;
-  return { content: lines.join('\n'), embeds, components: isActive ? [row] : [] };
+  return { content: lines.join('\n'), embeds, components: isActive ? [row, row2] : [] };
 }
 
 /**

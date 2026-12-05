@@ -47,7 +47,9 @@ CREATE TABLE IF NOT EXISTS match (
     created_at TEXT    NOT NULL DEFAULT (datetime('now')),
     game_count INTEGER NOT NULL DEFAULT 1 CHECK (game_count BETWEEN 1 AND 10), -- 진행할 판 수
     message_channel_id TEXT, -- 공개 대전 정보 메시지 위치
-    message_id         TEXT
+    message_id         TEXT,
+    -- 마지막으로 [판 시작]한 판 번호 (0 = 시작 전). 판 시작 때 그 판의 팀이 고정된다.
+    current_game_no    INTEGER NOT NULL DEFAULT 0 CHECK (current_game_no BETWEEN 0 AND 10)
 );
 
 -- 서버당 진행 중인(모집 중 포함) 대전은 1개만 허용

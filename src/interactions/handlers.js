@@ -280,7 +280,7 @@ const handlers = {
       views.controlPanel(
         view,
         view.match.status === 'IN_PROGRESS'
-          ? `🎲 팀을 다시 섞었습니다. 다음 판(${view.games.length + 1}판)부터 이 팀으로 기록됩니다.`
+          ? `🎲 다음 판(${view.nextGameNo}판) 팀을 섞었습니다. [${view.nextGameNo}판 시작]을 누르면 이 팀으로 고정되어 기록됩니다.`
           : '🎲 팀을 랜덤으로 섞었습니다. 마음에 들지 않으면 다시 눌러 주세요.',
         [views.teamsEmbed(view)],
       ),
@@ -290,7 +290,23 @@ const handlers = {
 
   async [ACTIONS.START](interaction, ctx, [matchId]) {
     const view = ctx.services.matches.start(base(interaction, ctx, matchId));
-    await interaction.update(views.controlPanel(view, '▶️ 대전을 시작했습니다. 판이 끝날 때마다 [대전 기록]으로 결과를 등록해 주세요.'));
+    await interaction.update(
+      views.controlPanel(
+        view,
+        '▶️ 대전을 시작했습니다. 1판이 지금 팀으로 시작되었습니다. 판이 끝나면 [대전 기록]으로 결과를 등록하고, 다음 판은 [판 시작]을 눌러 주세요.',
+      ),
+    );
+    await refreshMatchMessage(ctx.client, ctx.services, view.match.id);
+  },
+
+  async [ACTIONS.START_GAME](interaction, ctx, [matchId]) {
+    const view = ctx.services.matches.startNextGame(base(interaction, ctx, matchId));
+    const no = view.currentGameNo;
+    await interaction.update(
+      views.controlPanel(view, `⏭️ ${no}판을 시작했습니다. 이 판은 지금 팀으로 기록됩니다.`, [
+        views.teamsEmbed(view, `👥 ${no}판 팀 구성`),
+      ]),
+    );
     await refreshMatchMessage(ctx.client, ctx.services, view.match.id);
   },
 

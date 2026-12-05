@@ -273,7 +273,11 @@ test('버튼 흐름: 패널 → 계정 등록 → 대전 등록 → 참가 → �
   const shuffleButton = calls[0].payload.components[0].toJSON().components.find((c) => c.label === '팀 랜덤 셔플');
   assert.ok(!shuffleButton.disabled, '대전 시작 후에도 팀 랜덤 셔플을 누를 수 있다');
   calls = await send({ kind: 'button', user: 'u1', customId: 'control.shuffle|1' });
-  assert.match(textOf(calls[0].payload), /다음 판\(1판\)부터 이 팀으로 기록됩니다/);
+  assert.match(textOf(calls[0].payload), /다음 판\(2판\) 팀을 섞었습니다/);
+  assert.match(textOf(calls[0].payload), /진행 중인 판: \*\*1판\*\*/);
+  const startGameButton = calls[0].payload.components[1].toJSON().components[0];
+  assert.equal(startGameButton.label, '2판 시작');
+  assert.ok(!startGameButton.disabled);
 
   // 대전 기록: 버튼 → 캡쳐 + 승리팀 + 팀별 K/D/A/CS 입력창 (팀원 이름이 미리 채워진 양식)
   calls = await send({ kind: 'button', user: 'u1', customId: 'control.record|1' });
@@ -331,6 +335,13 @@ test('버튼 흐름: 패널 → 계정 등록 → 대전 등록 → 참가 → �
   // 피어리스: 진행 중 [대전 조회]에서 아이디(챔피언) 표시
   calls = await send({ kind: 'button', user: 'u9', customId: 'match.view|1' });
   assert.match(JSON.stringify(calls[0].payload.embeds[0].toJSON()), /🎮 lolu\d+#KR1\(제라스\)/);
+
+  // [2판 시작]: 지금 팀이 2판 팀으로 고정된다
+  calls = await send({ kind: 'button', user: 'u5', customId: 'control.startGame|1' });
+  assert.match(textOf(calls[0].payload), /권한이 없습니다/);
+  calls = await send({ kind: 'button', user: 'u1', customId: 'control.startGame|1' });
+  assert.equal(calls[0].type, 'update');
+  assert.match(textOf(calls[0].payload), /2판을 시작했습니다/);
 
   // 이미지가 아닌 파일은 거부
   calls = await send({

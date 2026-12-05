@@ -91,3 +91,48 @@ test('새 DB는 최신 버전으로 바로 만들어진다', () => {
   const db = openDatabase(':memory:');
   assert.equal(db.pragma('user_version', { simple: true }), LATEST_VERSION);
 });
+
+test('v7 → v8: 판별 팀을 채우고, 진행 중인 대전은 지금 팀을 진행 중인 판에 고정한다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mig8-'));
+  const file = path.join(dir, 'bot.sqlite');
+  let db = openDatabase(file);
+  const services = createServices(db);
+  const guild = services.guilds.ensureGuild('g-1');
+  const users = Array.from({ length: 10 }, (_, i) => `u${i + 1}`);
+  users.forEach((u) =>
+    services.accounts.register({ guildId: guild.id, discordUserId: u, username: u, gameName: `lol${u}#KR1` }),
+  );
+  const match = services.matches.createMatch({ guildId: guild.id, discordUserId: users[0], channelId: 'c', gameCount: 3 });
+  users.slice(1).forEach((u) => services.matches.join({ guildId: guild.id, discordUserId: u }));
+  services.teams.shuffle({ guildId: guild.id, discordUserId: users[0] });
+  const sides = Object.fromEntries(
+    services.matches.getMatchView(match.id).participants.map((p) => [p.guild_member_id, p.side]),
+  );
+  // v7 모양으로 되돌린다: 1판 팀만 있고, 진행 중이며 1판이 기록된 상태
+  db.exec(`
+    DELETE FROM team WHERE game_no > 1;
+    UPDATE match SET status = 'IN_PROGRESS' WHERE id = ${match.id};
+    INSERT INTO match_record (match_id, game_no) VALUES (${match.id}, 1);
+    ALTER TABLE match DROP COLUMN current_game_no;
+    PRAGMA user_version = 7;
+  `);
+  db.close();
+
+  db = openDatabase(file);
+  assert.equal(db.pragma('user_version', { simple: true }), LATEST_VERSION);
+  const teamRows = db.prepare('SELECT game_no, side FROM team WHERE match_id = ? ORDER BY game_no, side').all(match.id);
+  assert.equal(teamRows.length, 6, '3판 × RED/BLUE');
+  assert.equal(db.prepare('SELECT current_game_no FROM match WHERE id = ?').get(match.id).current_game_no, 2);
+
+  const s2 = createServices(db);
+  const base = { guildId: guild.id, discordUserId: users[0] };
+  const rec = s2.matches.checkCanRecord(base);
+  assert.equal(rec.gameNo, 2);
+  assert.deepEqual(
+    Object.fromEntries([...rec.red, ...rec.blue].map((p) => [p.guild_member_id, p.side])),
+    sides,
+    '진행 중인 판(2판)은 마이그레이션 전 팀 그대로',
+  );
+  assert.equal(s2.matches.getMatchView(match.id).nextGameNo, 3, '셔플은 3판 팀을 바꾼다');
+  db.close();
+});

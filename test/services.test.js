@@ -135,6 +135,13 @@ function startWithTeams({ services, guild, users }) {
   return base;
 }
 
+/** [판 시작] 후 그 판의 기록 명단(1팀 + 2팀)을 돌려준다. 판별 참가자 행 id는 판마다 다르다. */
+function nextGame({ services }, base) {
+  services.matches.startNextGame(base);
+  const { red, blue } = services.matches.checkCanRecord(base);
+  return [...red, ...blue];
+}
+
 /** 참가자 전원 챔피언 + K/D/A/CS (참가 id 기반으로 서로 다른 값) */
 function statsFor(list, f = (p) => ({ kills: p.id % 7, deaths: p.id % 3, assists: p.id % 5, cs: 100 + p.id }), round = 1) {
   return list.map((p) => ({ participantId: p.id, champion: `챔프${round}-${p.id}`, ...f(p) }));
@@ -196,7 +203,10 @@ test('판 기록: 승리팀 + 10명 K/D/A/CS 필수, 판 수만큼만, 팀/승�
     () => services.matches.recordGame({ ...base, gameNo: 1, winnerSide: 'BLUE', stats: statsFor(all) }),
     isUserError(/이미 기록/),
   );
-  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: statsFor(all, undefined, 2) });
+  assert.throws(() => services.matches.checkCanRecord(base), isUserError(/2판이 아직 시작되지 않았습니다/));
+  const all2 = nextGame(ctx, base);
+  assert.throws(() => services.matches.startNextGame(base), isUserError(/모두 시작/));
+  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: statsFor(all2, undefined, 2) });
   assert.throws(() => services.matches.checkCanRecord(base), isUserError(/모두 기록/));
 
   const { games } = services.matches.getMatchView(match.id);
@@ -231,8 +241,8 @@ test('승점/전적: 판 1승당 1점, 종료된 대전만 반영, 서버별 계
   const all = [...red, ...blue];
   const fixed = () => ({ kills: 2, deaths: 1, assists: 3, cs: 100 });
   services.matches.recordGame({ ...base, gameNo: 1, winnerSide: 'RED', stats: statsFor(all, fixed) });
-  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'RED', stats: statsFor(all, fixed, 2) });
-  services.matches.recordGame({ ...base, gameNo: 3, winnerSide: 'BLUE', stats: statsFor(all, fixed, 3) });
+  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'RED', stats: statsFor(nextGame(ctx, base), fixed, 2) });
+  services.matches.recordGame({ ...base, gameNo: 3, winnerSide: 'BLUE', stats: statsFor(nextGame(ctx, base), fixed, 3) });
 
   const redUser = red[0].discord_user_id;
   const blueUser = blue[0].discord_user_id;
@@ -394,34 +404,64 @@ test('선호 포지션: 계정에 저장, 대전 참가/등록 시 포지션 기
   assert.equal(services.accounts.getActiveMember(guild.id, 'u1').preferred_position, null);
 });
 
-test('대전 시작 후에도 팀 랜덤 셔플 가능, 판별 기록에는 그 판의 팀이 저장된다', () => {
+test('대전 시작 후 셔플은 다음 판 팀만 바꾸고, 판 기록은 [판 시작] 때 고정된 그 판의 팀으로 저장된다', () => {
   const ctx = setup();
   const { services, guild, users, fill } = ctx;
-  const match = fill(2);
+  const match = fill(3);
   const base = startWithTeams(ctx);
-  const first = services.matches.checkCanRecord(base);
+  const first = services.matches.checkCanRecord(base); // 1판 (대전 시작 = 1판 시작)
+  const sidesOf = (list) => Object.fromEntries(list.map((p) => [p.guild_member_id, p.side]));
+  const firstSides = sidesOf([...first.red, ...first.blue]);
+
+  // 1판 기록 전에 다음 판(2판) 팀을 섞어도 1판 기록 명단은 그대로다
+  assert.throws(() => services.teams.shuffle({ guildId: guild.id, discordUserId: users[5] }), isUserError(/권한/));
+  let view;
+  for (let i = 0; i < 30; i += 1) {
+    view = services.teams.shuffle(base);
+    if (JSON.stringify(sidesOf(view.participants)) !== JSON.stringify(firstSides)) break;
+  }
+  assert.equal(view.match.status, 'IN_PROGRESS');
+  assert.equal(view.nextGameNo, 2);
+  const shuffledSides = sidesOf(view.participants);
+  assert.notDeepEqual(shuffledSides, firstSides, '셔플로 다음 판 팀이 바뀐다');
+  const again = services.matches.checkCanRecord(base);
+  assert.equal(again.gameNo, 1);
+  assert.equal(again.signature, first.signature, '진행 중인 판의 팀은 셔플해도 그대로');
   services.matches.recordGame({ ...base, gameNo: 1, signature: first.signature, winnerSide: 'RED', stats: statsFor([...first.red, ...first.blue]) });
 
-  // 진행 중 셔플: 판 사이에 팀을 다시 섞을 수 있다 (권한: 관리자/등록자)
-  assert.throws(() => services.teams.shuffle({ guildId: guild.id, discordUserId: users[5] }), isUserError(/권한/));
-  let second;
-  for (let i = 0; i < 20; i += 1) {
-    const view = services.teams.shuffle(base);
-    assert.equal(view.match.status, 'IN_PROGRESS');
-    assert.equal(view.red.length, 5);
-    second = services.matches.checkCanRecord(base);
-    if (second.signature !== first.signature) break;
-  }
-  assert.notEqual(second.signature, first.signature, '셔플로 팀이 바뀌면 서명이 달라진다');
-  assert.throws(
-    () => services.matches.recordGame({ ...base, gameNo: 2, signature: first.signature, winnerSide: 'RED', stats: statsFor([...second.red, ...second.blue], undefined, 2) }),
-    isUserError(/팀 구성이 바뀌었습니다/),
-  );
-  services.matches.recordGame({ ...base, gameNo: 2, signature: second.signature, winnerSide: 'RED', stats: statsFor([...second.red, ...second.blue], undefined, 2) });
+  // 2판은 [판 시작] 전에는 기록할 수 없다
+  assert.throws(() => services.matches.checkCanRecord(base), isUserError(/\[2판 시작\]/));
+  const started = services.matches.startNextGame(base);
+  assert.equal(started.currentGameNo, 2);
+  const second = services.matches.checkCanRecord(base);
+  assert.equal(second.gameNo, 2);
+  assert.deepEqual(sidesOf([...second.red, ...second.blue]), shuffledSides, '2판은 셔플한 팀으로 기록된다');
+  // 2판 시작 후 셔플은 3판 팀만 바꾼다
+  services.teams.shuffle(base);
+  assert.equal(services.matches.checkCanRecord(base).signature, second.signature);
+  services.matches.recordGame({ ...base, gameNo: 2, signature: second.signature, winnerSide: 'BLUE', stats: statsFor([...second.red, ...second.blue], undefined, 2) });
+
+  // 마지막 판(3판)을 시작하면 더 섞을 팀이 없다
+  services.matches.startNextGame(base);
+  assert.throws(() => services.teams.shuffle(base), isUserError(/마지막 판/));
 
   const { games } = services.matches.getMatchView(match.id);
-  const sidesOf = (g) => Object.fromEntries(g.players.map((p) => [p.guild_member_id, p.side]));
-  assert.notDeepEqual(sidesOf(games[0]), sidesOf(games[1]), '판마다 그 판의 팀이 저장된다');
+  assert.deepEqual(sidesOf(games[0].players), firstSides, '1판 기록 = 1판 팀');
+  assert.deepEqual(sidesOf(games[1].players), shuffledSides, '2판 기록 = 2판 팀');
+  // 승리팀 id도 그 판의 팀
+  const teamsById = new Map(ctx.db.prepare('SELECT * FROM team WHERE match_id = ? ORDER BY game_no, side').all(match.id).map((t) => [t.id, t]));
+  assert.deepEqual([games[0], games[1]].map((g) => teamsById.get(g.winner_team_id).game_no), [1, 2]);
+});
+
+test('대전 등록: 판 수만큼 판별 팀(RED/BLUE)이 만들어진다 (4판 → 8개)', () => {
+  const ctx = setup();
+  const match = ctx.fill(4);
+  const rows = ctx.db.prepare('SELECT * FROM team WHERE match_id = ? ORDER BY game_no, side').all(match.id);
+  assert.equal(rows.length, 8);
+  assert.deepEqual(
+    rows.map((t) => [t.match_id, t.game_no, t.side]),
+    [1, 2, 3, 4].flatMap((n) => [[match.id, n, 'BLUE'], [match.id, n, 'RED']]),
+  );
 });
 
 test('피어리스: 한 판 중복 불가, 대전 조회에 판 순서대로 표시', () => {
@@ -442,7 +482,13 @@ test('피어리스: 한 판 중복 불가, 대전 조회에 판 순서대로 표
   const champ = (round) => (p) => (p.id === all[0].id ? (round === 1 ? '제라스' : '룰루') : `챔프${round}-${p.id}`);
   const statsWith = (round) => all.map((p) => ({ participantId: p.id, champion: champ(round)(p), kills: 1, deaths: 1, assists: 1, cs: 10 }));
   services.matches.recordGame({ ...base, gameNo: 1, winnerSide: 'RED', stats: statsWith(1) });
-  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: statsWith(2) });
+  const all2 = nextGame(ctx, base);
+  const statsWith2 = all2.map((p) => ({
+    participantId: p.id,
+    champion: p.guild_member_id === all[0].guild_member_id ? '룰루' : `챔프2-${p.id}`,
+    kills: 1, deaths: 1, assists: 1, cs: 10,
+  }));
+  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: statsWith2 });
 
   const view = services.matches.getMatchView(match.id);
   assert.deepEqual(view.champions[all[0].guild_member_id], ['제라스', '룰루']);
@@ -462,16 +508,20 @@ test('피어리스: 이전 판에 누구든 사용한 챔피언은 같은 대전
     all.map((p) => ({ participantId: p.id, champion: overrides[p.id] ?? `챔프${round}-${p.id}`, kills: 1, deaths: 1, assists: 1, cs: 1 }));
 
   services.matches.recordGame({ ...base, gameNo: 1, winnerSide: 'RED', stats: withChamp(1, { [all[0].id]: '제라스' }) });
+  const all2 = nextGame(ctx, base);
   assert.deepEqual(services.matches.checkCanRecord(base).usedChampions.find((u) => u.champion === '제라스')?.gameNo, 1);
+  const withChamp2 = (overrides = {}) =>
+    all2.map((p) => ({ participantId: p.id, champion: overrides[p.id] ?? `챔프2-${p.id}`, kills: 1, deaths: 1, assists: 1, cs: 1 }));
 
   // 같은 사람이든 다른 사람이든 (상대 팀 포함) 2판에서 제라스 불가, 띄어쓰기/대소문자 무시
-  for (const who of [all[0].id, all[9].id]) {
+  for (const who of [all2[0].id, all2[9].id]) {
     assert.throws(
-      () => services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'RED', stats: withChamp(2, { [who]: ' 제 라스 ' }) }),
+      () => services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'RED', stats: withChamp2({ [who]: ' 제 라스 ' }) }),
       isUserError(/피어리스: 제 라스은\(는\) 1판에서 이미 사용한 챔피언/),
     );
   }
-  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: withChamp(2, { [all[0].id]: '룰루' }) });
+  const first0 = all2.find((p) => p.guild_member_id === all[0].guild_member_id);
+  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: withChamp2({ [first0.id]: '룰루' }) });
 
   const view = services.matches.getMatchView(match.id);
   assert.deepEqual(view.champions[all[0].guild_member_id], ['제라스', '룰루']);
@@ -564,7 +614,8 @@ test('대전 기록: 챔피언 미입력 · 0/0/0/0 더미 데이터도 그대�
   const { red, blue } = services.matches.checkCanRecord(base);
   const dummy = [...red, ...blue].map((p) => ({ participantId: p.id, champion: '', kills: 0, deaths: 0, assists: 0, cs: 0 }));
   services.matches.recordGame({ ...base, gameNo: 1, winnerSide: 'RED', stats: dummy });
-  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: dummy });
+  const dummy2 = nextGame(ctx, base).map((p) => ({ participantId: p.id, champion: '', kills: 0, deaths: 0, assists: 0, cs: 0 }));
+  services.matches.recordGame({ ...base, gameNo: 2, winnerSide: 'BLUE', stats: dummy2 });
   const { games } = services.matches.getMatchView(match.id);
   assert.equal(games.length, 2);
   assert.ok(games.every((g) => g.players.length === 10 && g.players.every((p) => p.champion == null && p.kills === 0)));

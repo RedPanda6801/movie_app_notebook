@@ -153,6 +153,51 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    // v7 -> v8: 판별 팀으로 기록하기
+    //   - match.current_game_no: 마지막으로 시작한 판 (판 시작 때 그 판의 팀을 고정)
+    //   - 모든 대전에 1~game_count판 팀(RED/BLUE)을 채운다. (이미 있으면 그대로)
+    //   - 진행 중인 대전: 아직 기록 안 된 가장 작은 판을 '진행 중인 판'으로 보고,
+    //     지금 팀을 그 판의 팀으로 고정한 뒤 다음 판 팀(셔플 대상)을 복사해 둔다.
+    version: 8,
+    up(db) {
+      db.exec(`
+        ALTER TABLE match ADD COLUMN current_game_no INTEGER NOT NULL DEFAULT 0
+          CHECK (current_game_no BETWEEN 0 AND 10);
+        INSERT OR IGNORE INTO team (match_id, game_no, side)
+        SELECT m.id, g.n, s.side
+          FROM match m
+          JOIN (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
+                UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10) g
+            ON g.n <= m.game_count
+          JOIN (SELECT 'RED' AS side UNION ALL SELECT 'BLUE') s;
+      `);
+      const teamId = db.prepare('SELECT id FROM team WHERE match_id = ? AND game_no = ? AND side = ?');
+      const copy = db.prepare(`
+        INSERT OR IGNORE INTO match_participant
+              (match_id, guild_member_id, team_id, position, is_team_locked, joined_at, game_name)
+        SELECT mp.match_id, mp.guild_member_id, ?, mp.position, mp.is_team_locked, mp.joined_at, mp.game_name
+          FROM match_participant mp
+         WHERE mp.id = ?`);
+      const rowsOfGame = db.prepare(`
+        SELECT mp.id, t.side FROM match_participant mp JOIN team t ON t.id = mp.team_id
+         WHERE mp.match_id = ? AND t.game_no = ?`);
+      for (const m of db.prepare("SELECT * FROM match WHERE status = 'IN_PROGRESS'").all()) {
+        const done = new Set(db.prepare('SELECT game_no FROM match_record WHERE match_id = ?').all(m.id).map((r) => r.game_no));
+        let current = 1;
+        while (done.has(current) && current < m.game_count) current += 1;
+        // 지금 팀(1판 팀 행) → 진행 중인 판의 팀
+        if (current !== 1) {
+          for (const r of rowsOfGame.all(m.id, 1)) copy.run(teamId.get(m.id, current, r.side).id, r.id);
+        }
+        // 진행 중인 판의 팀 → 다음 판 팀 (셔플 대상)
+        if (current < m.game_count) {
+          for (const r of rowsOfGame.all(m.id, current)) copy.run(teamId.get(m.id, current + 1, r.side).id, r.id);
+        }
+        db.prepare('UPDATE match SET current_game_no = ? WHERE id = ?').run(current, m.id);
+      }
+    },
+  },
 ];
 
 const LATEST_VERSION = Math.max(1, ...MIGRATIONS.map((m) => m.version));

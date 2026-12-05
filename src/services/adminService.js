@@ -82,7 +82,9 @@ function createAdminService(repos, accounts) {
     }
     if (!record || red.length !== TEAM_SIZE || blue.length !== TEAM_SIZE) {
       // 기록이 없거나, 이전 버전 기록이라 팀 정보가 없으면 현재 참가자 팀을 쓴다.
-      const list = participants.findByMatchWithDetails(match.id);
+      // 그 판을 시작할 때 고정된 팀이 있으면 그 팀, 없으면 대전 참가자의 마지막 팀
+      const own = participants.findByMatchAndGameWithDetails(match.id, no);
+      const list = own.length ? own : participants.findByMatchWithDetails(match.id);
       const old = record ? new Map(recordPlayers.findByRecord(record.id).map((p) => [p.guild_member_id, p])) : new Map();
       const withOld = (p) => {
         const o = old.get(p.guild_member_id) || {};
@@ -159,7 +161,10 @@ function createAdminService(repos, accounts) {
       }
 
       const { match, gameNo: no } = roster;
-      const winnerTeamId = teams.findByMatch(match.id).find((t) => t.side === winnerSide).id;
+      if (!teams.findByMatchAndGame(match.id, no).some((t) => t.side === winnerSide)) {
+        teams.insert(match.id, winnerSide, no);
+      }
+      const winnerTeamId = teams.findByMatchAndGame(match.id, no).find((t) => t.side === winnerSide).id;
       const recordedBy = accounts.findAnyMember(guildId, discordUserId)?.id ?? null;
       let recordId = roster.record?.id;
       const created = !recordId;

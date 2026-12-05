@@ -29,6 +29,7 @@ const ACTIONS = {
   MANAGE: 'match.manage',
   // 관리 패널 (관리자 / 대전 등록자)
   START: 'control.start',
+  START_GAME: 'control.startGame',
   SHUFFLE: 'control.shuffle',
   RECORD: 'control.record',
   RECORD_MODAL: 'control.recordModal', // |<matchId>|<판 번호>
@@ -69,6 +70,7 @@ const ACTION_LABELS = {
   [ACTIONS.TEAM_SELECT]: '팀 선택',
   [ACTIONS.MANAGE]: '대전 관리',
   [ACTIONS.START]: '대전 시작',
+  [ACTIONS.START_GAME]: '판 시작',
   [ACTIONS.SHUFFLE]: '팀 랜덤 셔플',
   [ACTIONS.RECORD]: '대전 기록',
   [ACTIONS.RECORD_MODAL]: '대전 기록 - 결과 입력',

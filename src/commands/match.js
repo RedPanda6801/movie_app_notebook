@@ -37,6 +37,9 @@ module.exports = {
     .addSubcommand((s) => s.setName('참가자').setDescription('이번 대전에 참가한 사람 목록을 봅니다.'))
     .addSubcommand((s) => s.setName('현황').setDescription('현재 대전 현황(팀 구성, 기록)을 봅니다.'))
     .addSubcommand((s) => s.setName('시작').setDescription('10명이 모인 대전을 시작합니다.'))
+    .addSubcommand((s) =>
+      s.setName('판시작').setDescription('다음 판을 시작합니다. 지금 팀이 그 판의 팀으로 고정되어 기록됩니다.'),
+    )
     .addSubcommand((s) => s.setName('종료').setDescription('진행 중인 대전을 종료하고 결과를 채널에 공개합니다.'))
     .addSubcommand((s) => s.setName('취소').setDescription('진행 중인 대전을 취소합니다.')),
 
@@ -90,6 +93,12 @@ module.exports = {
       case '시작': {
         const view = matches.start(base);
         await interaction.reply('▶️ 대전을 시작했습니다.');
+        return refresh(view.match.id);
+      }
+
+      case '판시작': {
+        const view = matches.startNextGame(base);
+        await interaction.reply(`⏭️ ${view.currentGameNo}판을 시작했습니다. 이 판은 지금 팀으로 기록됩니다.`);
         return refresh(view.match.id);
       }
 

@@ -73,10 +73,13 @@ function createTeamService(repos, accounts, matches, random = Math.random) {
 
   /**
    * 팀 자동셔플: 관리자 또는 대전 등록자만. 참가자가 10명이 안 되어도(2명 이상) 쓸 수 있다.
-   * 대전 시작 후(진행 중)에도 판 사이에 다시 섞을 수 있다. 판별 기록에는 그 판의 팀이 저장된다.
+   * 대전 시작 후(진행 중)에는 **다음 판**의 팀을 섞는다. 진행 중인 판의 팀(판 시작 때 고정)은 바뀌지 않는다.
    */
   const shuffle = transaction(({ guildId, discordUserId, matchId = null, isAdmin = false }) => {
     const match = matches.checkManager({ guildId, discordUserId, matchId, isAdmin });
+    if (match.status === 'IN_PROGRESS' && (match.current_game_no || 0) >= match.game_count) {
+      throw new UserError(`마지막 판(${match.game_count}판)이 이미 시작되어 더 섞을 팀이 없습니다.`);
+    }
     const list = matches.getMatchView(match.id).participants;
     if (list.length < MIN_SHUFFLE_SIZE) {
       throw new UserError(
